@@ -12,6 +12,8 @@ class Buffer : public std::string
 public:
 	Buffer() : std::string() {}  // 默认构造函数，调用 std::string 的默认构造
 	Buffer(size_t size) : std::string() { resize(size); }  // 带大小参数的构造函数，创建指定大小的 Buffer 并调整容量
+	Buffer(const std::string& str) :std::string(str) {}  // Buffer类的构造函数，通过初始化列表调用std::string的构造函数，将传入的std::string对象str作为初始值，构造Buffer对象（Buffer类继承自std::string）
+	Buffer(const char* str) :std::string(str) {}  // Buffer类的构造函数，通过初始化列表调用std::string的构造函数，将传入的const char*类型的字符串str作为初始值，构造Buffer对象（Buffer类继承自std::string）
 	operator char* () { return (char*)c_str(); }  // 类型转换运算符重载，将 Buffer 转换为 char*
 	operator char* () const { return (char*)c_str(); }  // 常量版本的类型转换运算符重载，将常量 Buffer 转换为 char*
 	operator const char* () const { return c_str(); }  // 常量版本的类型转换运算符重载，将常量 Buffer 转换为 const char*
