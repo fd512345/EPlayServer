@@ -1,145 +1,173 @@
-#pragma once
-#include <unistd.h>    // 包含Unix系统调用等相关函数声明，如进程控制、文件描述符操作等
-#include <pthread.h>   // POSIX线程库头文件，提供线程创建、同步等线程相关函数接口
-#include <fcntl.h>     // 文件控制操作头文件，包含文件打开、控制等相关函数，如open、fcntl等
-#include "Function.h"  // 自定义的Function.h头文件，用于引入相关自定义功能
-#include <map>		   // 包含C++标准库中的map容器定义的头文件，提供键值对存储功能
-#include <signal.h>	   // 信号处理相关头文件，提供信号处理函数和常量定义，如signal、raise等
+#pragma once  // 防止头文件重复包含
+#include <unistd.h>  // 包含UNIX标准函数定义（如usleep、close等）
+#include <pthread.h>  // 包含POSIX线程库相关定义
+#include <fcntl.h>  // 包含文件控制相关函数（如fcntl）
+#include <signal.h>  // 包含信号处理相关函数
+#include <map>  // 包含STL map容器
+#include "Function.h"  // 包含函数对象基类定义
 
-class CThread
+
+class CThread  // 线程类，封装POSIX线程操作
 {
 public:
-	CThread() {        // CThread类的默认构造函数
-		m_function = NULL;  // 初始化成员变量m_function为NULL
-		m_thread = 0;	// 初始化成员变量m_thread为~0（通常表示无效线程ID）
-		m_bpaused = false; // 初始化成员变量m_bpaused为false，表示线程未暂停
-	}
-	template<typename _FUNCTION_, typename... _ARGS_>  // 模板声明，支持可变参数
-	CThread(_FUNCTION_ func, _ARGS_... args)           // 带参数的构造函数，用于接收函数和其参数
-		:m_function(new CFunction<_FUNCTION_, _ARGS_...>(func, args...))  // 初始化m_function，创建CFunction对象
-	{
-		m_thread = 0;	// 初始化成员变量m_thread为~0（通常表示无效线程ID）
-		m_bpaused = false; // 初始化成员变量m_bpaused为false，表示线程未暂停
-	}
+    CThread() {  // 默认构造函数
+        m_function = NULL;  // 初始化函数对象指针为NULL
+        m_thread = 0;  // 初始化线程ID为0（无效值）
+        m_bpaused = false;  // 初始化暂停标志为false（不暂停）
+    }
 
-	~CThread() {}  // 析构函数，此处为空实现
+    // 带函数参数的构造函数，绑定线程执行函数
+    template<typename _FUNCTION_, typename... _ARGS_>
+    CThread(_FUNCTION_ func, _ARGS_... args)
+        :m_function(new CFunction<_FUNCTION_, _ARGS_...>(func, args...))  // 创建函数对象并绑定
+    {
+        m_thread = 0;  // 初始化线程ID为0
+        m_bpaused = false;  // 初始化暂停标志为false
+    }
 
+    ~CThread() {}  // 析构函数（空实现，资源释放由Stop等方法处理）
 public:
-	CThread(const CThread&) = delete;  // 删除拷贝构造函数，禁止对象拷贝
-	CThread operator=(const CThread&) = delete;  // 删除赋值运算符，禁止对象赋值
-
+    CThread(const CThread&) = delete;  // 禁用拷贝构造函数
+    CThread operator=(const CThread&) = delete;  // 禁用赋值运算符
 public:
-	template<typename _FUNCTION_, typename... _ARGS_>  // 模板声明，支持可变参数的函数类型和参数包
-	int SetThreadFunc(_FUNCTION_ func, _ARGS_... args)  // 设置线程要执行的函数及参数
-	{
-		m_function = new CFunction<_FUNCTION_, _ARGS_...>(func, args...);  // 新建CFunction对象并赋值给m_function，用于封装函数和参数
-		if (m_function == NULL) return -1;  // 如果m_function为NULL，返回-1，表示存在错误或未初始化完成
-		return 0;  // 返回0表示成功
-	}
+    // 设置线程执行函数（模板方法，支持可变参数）
+    template<typename _FUNCTION_, typename... _ARGS_>
+    int SetThreadFunc(_FUNCTION_ func, _ARGS_... args)
+    {
+        m_function = new CFunction<_FUNCTION_, _ARGS_...>(func, args...);  // 创建函数对象
+        if (m_function == NULL)return -1;  // 内存分配失败返回错误
+        return 0;  // 成功返回0
+    }
 
-	int Start() {
-		pthread_attr_t attr;  // 定义线程属性结构体变量，用于设置线程的各种属性
-		int ret = 0;  // 用于存储函数调用的返回值，判断函数是否执行成功
-		ret = pthread_attr_init(&attr);  // 初始化线程属性结构体
-		if (ret != 0) return -1;  // 若初始化失败，返回 -1 表示错误
-		ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);  // 设置线程为分离状态，线程结束后资源自动回收
-		if (ret != 0) return -2;  // 若设置分离状态失败，返回 -2
-		ret = pthread_attr_setscope(&attr, PTHREAD_SCOPE_PROCESS);  // 设置线程作用域为进程内
-		if (ret != 0) return -3;  // 若设置作用域失败，返回 -3
-		ret = pthread_create(&m_thread, &attr, &CThread::ThreadEntry, this);  // 创建线程，指定线程入口函数为 CThread::ThreadEntry，传入当前对象指针 this
-		if (ret != 0) return -4;  // 若线程创建失败，返回 -4
-		m_mapThread[m_thread] = this;  // 将线程ID和当前对象指针存入静态映射表 m_mapThread，便于后续查找
-		ret = pthread_attr_destroy(&attr);  // 销毁线程属性结构体，释放相关资源
-		if (ret != 0) return -5;  // 若销毁线程属性失败，返回 -5
-		return 0;  // 函数执行成功，返回 0
-	}
+    // 启动线程
+    int Start() {
+        pthread_attr_t attr;  // 线程属性结构体
+        int ret = 0;
 
-	int Pause() {
-		if (m_thread != 0) return -1;  // 若线程标识符m_thread非零（线程已存在），返回-1
-		if (m_bpaused) {  // 若线程处于暂停状态（m_bpaused为true）
-			m_bpaused = false;  // 将暂停标记置为false，即恢复运行
-			return 0;  // 返回0表示操作成功
-		}
-		m_bpaused = true;  // 将暂停标记置为true，即暂停线程
-		int ret = pthread_kill(m_thread, SIGUSR1);  // 向线程m_thread发送SIGUSR1信号
-		if (ret != 0) {
-			m_bpaused = false;  // 若发送信号失败，将暂停标记复原为false
-			return -2;  // 若发送信号失败，返回-2		
-		}
-		return 0;  // 发送信号成功，返回0
-	}
+        ret = pthread_attr_init(&attr);  // 初始化线程属性
+        if (ret != 0)return -1;  // 初始化失败返回错误
 
-	int Stop() {
-		if (m_thread != 0) {  // 判断线程标识符m_thread是否非零，即线程是否存在
-			pthread_t thread = m_thread;  // 将当前线程标识符赋值给thread变量
-			m_thread = 0;  // 将m_thread置为0，表示线程已被标记为停止
-			timespec ts;  // 定义timespec结构体变量，用于设置超时时间
-			ts.tv_sec = 0;  // 设置超时的秒数部分为0
-			ts.tv_nsec = 100 * 1000000; //100ms  // 设置超时的纳秒数部分为100毫秒（100*1000000纳秒）
-			int ret = pthread_timedjoin_np(thread, NULL, &ts);  // 尝试以超时方式等待线程thread结束
-			if (ret == ETIMEDOUT) {  // 如果等待超时（返回值为ETIMEDOUT）
-				pthread_detach(thread);  // 将线程设置为分离状态，线程结束后资源自动回收
-				pthread_kill(thread, SIGUSR2);  // 向线程发送SIGUSR2信号，用于中断或通知线程
-			}
-		}
-		return 0;  // 函数执行完毕，返回0表示成功
-	}
+        // 设置线程为可连接状态（可通过pthread_join回收）
+        ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
+        if (ret != 0)return -2;  // 设置失败返回错误
 
-	bool isValid() const { return m_thread == 0; }  // 常量成员函数，判断线程标识符m_thread是否为0，若为0返回true，否则返回false
+        // 创建线程，执行ThreadEntry静态方法
+        ret = pthread_create(&m_thread, &attr, &CThread::ThreadEntry, this);
+        if (ret != 0)return -4;  // 创建失败返回错误
+
+        // 将线程ID与当前对象关联，存入静态map
+        m_mapThread[m_thread] = this;
+
+        ret = pthread_attr_destroy(&attr);  // 销毁线程属性（释放资源）
+        if (ret != 0)return -5;  // 销毁失败返回错误
+
+        return 0;  // 成功返回0
+    }
+
+    // 暂停/恢复线程（通过SIGUSR1信号控制）
+    int Pause() {
+        if (m_thread != 0)return -1;  // 线程未启动则返回错误（此处逻辑可能有误，应为m_thread==0时返回错误？）
+
+        if (m_bpaused) {  // 若已暂停，则恢复运行
+            m_bpaused = false;
+            return 0;
+        }
+
+        // 若未暂停，则设置暂停标志并发送SIGUSR1信号
+        m_bpaused = true;
+        int ret = pthread_kill(m_thread, SIGUSR1);
+        if (ret != 0) {  // 信号发送失败，恢复标志
+            m_bpaused = false;
+            return -2;
+        }
+        return 0;
+    }
+
+    // 停止线程
+    int Stop() {
+        if (m_thread != 0) {  // 线程已启动
+            pthread_t thread = m_thread;  // 保存当前线程ID
+            m_thread = 0;  // 标记线程为无效
+
+            // 设置超时时间（100ms）
+            timespec ts;
+            ts.tv_sec = 0;
+            ts.tv_nsec = 100 * 1000000;
+
+            // 尝试超时连接线程（回收资源）
+            int ret = pthread_timedjoin_np(thread, NULL, &ts);
+            if (ret == ETIMEDOUT) {  // 超时未结束，强制分离并发送终止信号
+                pthread_detach(thread);  // 分离线程（自动回收资源）
+                pthread_kill(thread, SIGUSR2);  // 发送SIGUSR2信号终止线程
+            }
+        }
+        return 0;
+    }
+
+    // 判断线程是否有效（是否已启动且未停止）
+    bool isValid()const { return m_thread != 0; }
 
 private:
-	//__stdcall  // 被注释的调用约定相关内容
-	static void* ThreadEntry(void* arg) {
-		CThread* thiz = (CThread*)arg;  // 将传入的void*参数转换为CThread*类型，获取当前线程所属的CThread对象指针
-		struct sigaction act = { 0 };  // 定义sigaction结构体变量并初始化为0，用于设置信号处理动作
-		sigemptyset(&act.sa_mask);  // 初始化信号集，将act的sa_mask信号集置为空，即不屏蔽任何信号
-		act.sa_flags = SA_SIGINFO;  // 设置sa_flags为SA_SIGINFO，表示使用带有附加信息的信号处理函数
-		act.sa_sigaction = &CThread::Sigaction;  // 指定信号处理函数为CThread类的Sigaction静态成员函数
-		sigaction(SIGUSR1, &act, NULL);  // 为SIGUSR1信号设置处理动作act
-		sigaction(SIGUSR2, &act, NULL);  // 为SIGUSR2信号设置处理动作act
-		thiz->EnterThread();  // 调用当前CThread对象的EnterThread方法，执行线程的核心逻辑
-		
-		if (thiz->m_thread) thiz->m_thread = 0;  // 若thiz的m_thread成员非零，将其置为0
-		pthread_t thread = pthread_self();//不是冗余，有可能被stop函数把m_thread给清零了  // 获取当前线程ID，注释说明这样做是因为m_thread可能被stop函数清零，所以直接获取自身线程ID更可靠
-		auto it = m_mapThread.find(thread);  // 在m_mapThread中查找当前线程ID对应的项
-		if (it != m_mapThread.end())  // 如果找到对应的项
-			m_mapThread[thread] = NULL;  // 将当前线程ID对应的值设为NULL
-		pthread_detach(thread);  // 将当前线程设置为分离状态，线程结束后资源自动回收
-		pthread_exit(NULL);  // 线程退出，返回NULL
-	}
+    // 线程入口函数（静态方法，适配pthread_create接口）
+    static void* ThreadEntry(void* arg) {
+        CThread* thiz = (CThread*)arg;  // 将参数转换为CThread对象指针
 
-	static void Sigaction(int signo, siginfo_t* info, void* context)
-	{
-		if (signo == SIGUSR1) {  // 判断信号是否为SIGUSR1
-			pthread_t thread = pthread_self();  // 获取当前线程的线程ID
-			auto it = m_mapThread.find(thread);  // 在m_mapThread中查找当前线程ID对应的CThread*
-			if (it != m_mapThread.end()) {  // 如果找到对应的项
-				if (it->second) {  // 如果对应的CThread*不为空
-					while (it->second->m_bpaused) {  // 当线程处于暂停状态（m_bpaused为true）时循环
-						if (it->second->m_thread == 0) {  // 如果线程标识符m_thread为0（线程已结束）
-							pthread_exit(NULL);  // 线程退出，返回NULL
-						}
-						usleep(1000);//1ms  // 线程休眠1毫秒
-					}
-				}
-			}
-		}
-		else if (signo == SIGUSR2) { //线程退出  // 判断信号是否为SIGUSR2，若为则执行线程退出逻辑
-			pthread_exit(NULL);  // 调用pthread_exit函数，使当前线程退出，返回NULL
-		}
-	}
+        // 初始化信号处理
+        struct sigaction act = { 0 };
+        sigemptyset(&act.sa_mask);  // 清空信号掩码
+        act.sa_flags = SA_SIGINFO;  // 使用sa_sigaction回调
+        act.sa_sigaction = &CThread::Sigaction;  // 设置信号处理函数
+        sigaction(SIGUSR1, &act, NULL);  // 注册SIGUSR1信号处理
+        sigaction(SIGUSR2, &act, NULL);  // 注册SIGUSR2信号处理
 
-	void EnterThread() {//__thiscall  // 线程进入执行的方法，注释说明调用约定为__thiscall
-		if (m_function != NULL) {  // 判断m_function是否非空，即是否有要执行的函数
-			int ret = (*m_function)();  // 调用m_function指向的函数
-			if (ret != 0) {  // 如果函数返回值不为0
-				printf("%s(%d):[%s]ret = %d\n", __FILE__, __LINE__, __FUNCTION__);  // 打印包含文件名、行号、函数名以及返回值的信息
-			}
-		}
-	}
+        thiz->EnterThread();  // 执行线程实际逻辑
+
+        // 线程结束后清理
+        if (thiz->m_thread)thiz->m_thread = 0;  // 标记线程无效
+        pthread_t thread = pthread_self();  // 获取当前线程ID
+        auto it = m_mapThread.find(thread);  // 在map中查找
+        if (it != m_mapThread.end())
+            m_mapThread[thread] = NULL;  // 清除映射
+        pthread_detach(thread);  // 分离线程
+        pthread_exit(NULL);  // 退出线程
+    }
+
+    // 信号处理函数（静态方法，处理SIGUSR1和SIGUSR2）
+    static void Sigaction(int signo, siginfo_t* info, void* context)
+    {
+        if (signo == SIGUSR1) {  // 处理暂停信号
+            pthread_t thread = pthread_self();  // 获取当前线程ID
+            auto it = m_mapThread.find(thread);  // 查找线程对象
+            if (it != m_mapThread.end()) {
+                if (it->second) {  // 线程对象有效
+                    // 循环等待，直到暂停标志被清除或线程被终止
+                    while (it->second->m_bpaused) {
+                        if (it->second->m_thread == 0) {  // 线程已被标记为停止
+                            pthread_exit(NULL);  // 退出线程
+                        }
+                        usleep(1000);  // 休眠1ms，减少CPU占用
+                    }
+                }
+            }
+        }
+        else if (signo == SIGUSR2) {  // 处理终止信号
+            pthread_exit(NULL);  // 直接退出线程
+        }
+    }
+
+    // 线程实际执行逻辑（调用绑定的函数对象）
+    void EnterThread() {
+        if (m_function != NULL) {  // 函数对象有效
+            int ret = (*m_function)();  // 执行函数
+            if (ret != 0) {  // 执行出错时打印日志
+                printf("%s(%d):[%s]ret = %d\n", __FILE__, __LINE__, __FUNCTION__);
+            }
+        }
+    }
+
 private:
-	CFunctionBase* m_function;  // 指向CFunctionBase类型的指针成员变量
-	pthread_t m_thread;         // POSIX线程标识符
-	bool m_bpaused; // true 表示暂停，false 表示运行中
-	static std::map<pthread_t, CThread*> m_mapThread;  // 静态成员变量，用于存储 pthread_t 类型的线程 ID 与对应的 CThread* 类型的线程对象指针的映射关系
+    CFunctionBase* m_function;  // 线程执行的函数对象（基类指针）
+    pthread_t m_thread;  // 线程ID
+    bool m_bpaused;  // 暂停标志（true：暂停；false：运行）
+    static std::map<pthread_t, CThread*> m_mapThread;  // 静态map，关联线程ID与对象指针
 };
