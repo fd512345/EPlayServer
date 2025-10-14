@@ -1,0 +1,1 @@
+#include "DatabaseHelper.h"  // 包含DatabaseHelper类的声明，使得当前文件可以使用该类的相关定义
